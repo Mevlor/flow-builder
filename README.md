@@ -4,7 +4,7 @@
 
 运行时沿用 [xpath-picker](https://github.com/Mevlor/xpath-picker) 的拾取、XPath 生成、验证与冻结能力，在此基础上增加了流程步骤编排。
 
-当前版本：**1.29.0** · 最低 Chrome 版本：**119** · 无构建步骤
+当前版本：**1.29.1** · 最低 Chrome 版本：**119** · 无构建步骤
 
 ---
 
