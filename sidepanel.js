@@ -1373,6 +1373,24 @@ function runtimeSourceDocId(frameId) {
   return String((fs && fs.docId) || '');
 }
 
+function originOfUrl(url) {
+  try {
+    const parsed = new URL(String(url || ''));
+    return parsed.origin && parsed.origin !== 'null' ? parsed.origin : '';
+  } catch (e) {
+    return '';
+  }
+}
+
+// iframe 是否与页面主文档跨域；地址未知时按同源处理，避免误报
+function isCrossOriginFrame(frameId) {
+  const id = Number(frameId) || 0;
+  if (!id) return false;
+  const frameOrigin = originOfUrl(runtimeSourceUrl(id));
+  const topOrigin = originOfUrl((runtimeState && runtimeState.url) || runtimeSourceUrl(0));
+  return !!(frameOrigin && topOrigin && frameOrigin !== topOrigin);
+}
+
 // 同一文档内的 SPA 局部跳转仍算可用；只有文档重建/换页后才找不到原元素
 function runtimeItemForStep(step) {
   const src = step.source;
@@ -1479,10 +1497,15 @@ function stepChipsHTML(step) {
     : '';
   const frameId = frameIdOf(step);
   const frameMeta = frameId ? runtimeFrameLabels.get(frameId) : null;
+  const crossFrame = frameId ? isCrossOriginFrame(frameId) : false;
+  const frameLabel = frameMeta ? frameMeta.label : 'iframe ' + frameId;
   const chipFrame = frameId
-    ? '<span class="chip frame" title="' +
-        esc((frameMeta && frameMeta.url ? frameMeta.url + '\n' : '') + '此步骤在 iframe 内，XPath 仅在所属 iframe 文档内生效') +
-      '">' + esc(frameMeta ? frameMeta.label : 'iframe ' + frameId) + '</span>'
+    ? '<span class="chip frame' + (crossFrame ? ' cross' : '') + '" title="' +
+        esc((frameMeta && frameMeta.url ? frameMeta.url + '\n' : '') +
+          (crossFrame
+            ? '跨域 iframe：与页面主域不同，XPath 仅在该 iframe 文档内生效'
+            : '此步骤在 iframe 内，XPath 仅在所属 iframe 文档内生效')) +
+      '">' + esc((crossFrame ? '跨域 ' : '') + frameLabel) + '</span>'
     : '';
   const isStale = !!(step.element && step.element.stale);
   const anchorChip =
@@ -2868,10 +2891,15 @@ function renderLocator() {
       : '在页面文档内解析';
   const scopeText = scopeLabel(step);
   const frameId = loc.frame && loc.frame.frameId;
+  const frameCross = frameId ? isCrossOriginFrame(frameId) : false;
+  const frameMeta = frameId ? runtimeFrameLabels.get(frameId) : null;
+  const frameText = frameId
+    ? (frameCross ? '跨域 ' : '') + (frameMeta ? frameMeta.label : 'iframe ' + frameId)
+    : '顶层文档';
   els.locMeta.innerHTML =
     '<span class="meta-chip">策略 <b>' + esc(strategyLabel(loc.strategy)) + '</b></span>' +
     '<span class="meta-chip">上下文 <b>' + esc(scopeText) + '</b></span>' +
-    '<span class="meta-chip">框架 <b>' + esc(frameId ? 'iframe ' + frameId : '顶层文档') + '</b></span>';
+    '<span class="meta-chip">框架 <b>' + esc(frameText) + '</b></span>';
 
   const detailModeAvail = stepModeAvailability(step);
   els.strategyChips.innerHTML = STRATEGIES.map(([key, label]) => {
@@ -2940,7 +2968,7 @@ function renderElement() {
     ['可见状态', el.visible ? '可见' : '不可见', false],
     ['交互状态', el.clickable ? (el.disabled ? '禁用' : '可点击') : '仅读取', false],
     ['文本', el.text ? el.text : '（无）', false],
-    ['所属框架', (el.frameId ? (el.frameLabel || 'iframe ' + el.frameId) : '顶层文档'), false],
+    ['所属框架', (el.frameId ? ((isCrossOriginFrame(el.frameId) ? '跨域 ' : '') + (el.frameLabel || 'iframe ' + el.frameId)) : '顶层文档'), false],
     ['属性', el.attrs || '（无）', true]
   ];
   if (el.control) facts.splice(1, 0, ['控件类型', el.control, false]);
@@ -3131,9 +3159,28 @@ async function setStrategy(key) {
   toast('已切换匹配方式：' + strategyLabel(key));
 }
 
+function flowExportFrame(step) {
+  const frameId = frameIdOf(step);
+  const url = frameId
+    ? (runtimeSourceUrl(frameId) || String((step.source && step.source.url) || ''))
+    : String((runtimeState && runtimeState.url) || '');
+  return {
+    frameId: frameId,
+    isTop: !frameId,
+    url: url,
+    crossOrigin: frameId ? isCrossOriginFrame(frameId) : false
+  };
+}
+
 function flowJSON() {
   draft.meta.savedAt = new Date().toISOString();
-  return JSON.stringify(draft, null, 2);
+  const data = JSON.parse(JSON.stringify(draft));
+  data.steps = (data.steps || []).map((step) =>
+    Object.assign({}, step, {
+      locator: Object.assign({}, step.locator, { frame: flowExportFrame(step) })
+    })
+  );
+  return JSON.stringify(data, null, 2);
 }
 
 function copyFlow() {

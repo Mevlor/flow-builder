@@ -2658,3 +2658,11 @@ button.chip.anchor:hover { background: rgba(191, 90, 242, .22); }
 button.chip.scope { cursor: pointer; }
 button.chip.scope:hover { filter: brightness(1.25); }
 .chip.scope.global { color: #b9ccff; background: rgba(79, 124, 255, .14); border-color: rgba(79, 124, 255, .34); }
+
+/* 跨域 iframe 标记 */
+.chip.frame.cross {
+  color: #fdba74;
+  background: rgba(249, 115, 22, .16);
+  border-color: rgba(249, 115, 22, .38);
+  font-weight: 600;
+}
