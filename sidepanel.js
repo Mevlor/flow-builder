@@ -368,6 +368,8 @@ function normalizeStep(raw) {
     parentId: raw.parentId ? String(raw.parentId) : null,
     kind,
     action,
+    // 由手动步骤转换来的循环：卡片沿用说明输入框，可退回手动步骤
+    manualLoop: kind === 'loop' && !!raw.manualLoop,
     label: String(raw.label || '未命名步骤'),
     description: String(raw.description || ''),
     color: /^#[0-9a-f]{6}$/i.test(String(raw.color || '')) ? raw.color : null,
@@ -401,6 +403,9 @@ function normalizeStep(raw) {
     },
     locator: {
       xpath: String((raw.locator && raw.locator.xpath) || ''),
+      // 行内/全局两种查找范围的路径缓存：切换时互为备份，失效时清空
+      docXpath: String((raw.locator && raw.locator.docXpath) || ''),
+      rowXpath: String((raw.locator && raw.locator.rowXpath) || ''),
       strategy: STRATEGIES.some(([key]) => key === (raw.locator && raw.locator.strategy))
         ? raw.locator.strategy
         : 'auto',
@@ -482,6 +487,10 @@ function numberMap() {
 function setAction(id, action) {
   const step = findStep(id);
   if (!step || !ACTION_DEFS[action] || step.kind === 'loop') return;
+  if (action === 'iterate') {
+    makeLoop(step.id);
+    return;
+  }
   // 换操作类型时清空旧参数，避免沿用其它动作的值（如点击的超时被带到等待/下载）
   if (step.action !== action) step.params = {};
   step.action = action;
@@ -652,7 +661,13 @@ function addManualStep() {
 function makeLoop(id) {
   const step = findStep(id);
   if (!step || step.kind === 'loop') return;
+  if (step.parentId) {
+    toast('循环内不支持嵌套循环');
+    return;
+  }
+  const fromManual = step.kind === 'manual';
   step.kind = 'loop';
+  step.manualLoop = fromManual;
   step.action = 'iterate';
   step.params = {};
   step.locator.mode = 'list';
@@ -667,25 +682,44 @@ function makeLoop(id) {
   if (step.source) setRuntimeListMode(step, true);
   saveDraft();
   updateStepCard(step.id);
-  toast('已设为列表循环，可在子步骤里选择「查找上下文」');
+  toast(fromManual
+    ? '已设为循环，可拖入子步骤，说明输入框会保留'
+    : '已设为列表循环，可在子步骤里选择「查找上下文」');
 }
 
 function unloop(id, nextAction) {
   const step = findStep(id);
   if (!step || step.kind !== 'loop') return;
+  const fromManual = !!step.manualLoop;
   const children = draft.steps.filter((item) => item.parentId === step.id);
   const action = nextAction && ACTION_DEFS[nextAction] && nextAction !== 'iterate' ? nextAction : 'click';
-  step.kind = 'action';
-  step.action = action;
-  step.params = {};
-  step.label = step.label.replace(/^遍历\s*/, '');
-  step.intent.recommended = action;
-  step.intent.reasons = nextAction ? ['已取消列表循环', '操作类型改为' + ACTION_DEFS[action].label] : ['已取消列表循环', '请重新确认操作类型'];
-  step.intent.confirmed = !!nextAction;
-  step.intent.source = nextAction ? 'user' : 'rule';
-  step.intent.alternatives = [];
-  step.locator.mode = 'single';
-  step.locator.scope = { type: 'document' };
+  step.manualLoop = false;
+  if (fromManual) {
+    // 手动步骤转来的循环：退回手动步骤，保留说明
+    step.kind = 'manual';
+    step.action = 'manual';
+    step.params = {};
+    step.label = step.label.replace(/^遍历\s*/, '');
+    step.intent.recommended = 'manual';
+    step.intent.reasons = ['已退回手动步骤'];
+    step.intent.confirmed = true;
+    step.intent.source = 'user';
+    step.intent.alternatives = [];
+    step.locator.mode = 'single';
+    step.locator.scope = { type: 'document' };
+  } else {
+    step.kind = 'action';
+    step.action = action;
+    step.params = {};
+    step.label = step.label.replace(/^遍历\s*/, '');
+    step.intent.recommended = action;
+    step.intent.reasons = nextAction ? ['已取消列表循环', '操作类型改为' + ACTION_DEFS[action].label] : ['已取消列表循环', '请重新确认操作类型'];
+    step.intent.confirmed = !!nextAction;
+    step.intent.source = nextAction ? 'user' : 'rule';
+    step.intent.alternatives = [];
+    step.locator.mode = 'single';
+    step.locator.scope = { type: 'document' };
+  }
   ensureParams(step);
   if (step.source) setRuntimeListMode(step, false);
   if (children.length) {
@@ -697,21 +731,35 @@ function unloop(id, nextAction) {
       child.locator.scope = { type: 'document' };
       const item = runtimeItemForStep(child);
       if (item) {
-        if (item.xpath) child.locator.xpath = item.xpath;
+        if (item.xpath) {
+          child.locator.xpath = item.xpath;
+          child.locator.docXpath = item.xpath;
+        }
         child.locator.matchCount = Number(item.matchCount) || 0;
         child.locator.mode = item.listMode ? 'list' : 'single';
         if (PATH_MODES.includes(item.pathMode)) child.locator.strategy = item.pathMode;
+      } else if (child.locator.docXpath) {
+        child.locator.xpath = child.locator.docXpath;
       }
+      child.locator.rowXpath = '';
       syncScopedDraw(child);
     }
     draft.steps = rest.concat(block);
   }
   saveDraft();
-  if (currentId) renderDetail();
-  renderList();
-  toast(nextAction
-    ? '已取消循环，操作类型改为' + ACTION_DEFS[action].label + (children.length ? '，子步骤已移到流程末尾' : '')
-    : '已取消循环' + (children.length ? '，子步骤已移到流程末尾' : ''));
+  if (children.length) {
+    // 子步骤移出后顺序和编号会变，需要整体重排
+    if (currentId) renderDetail();
+    renderList();
+  } else {
+    // 只替换当前卡片，避免整列刷新
+    updateStepCard(step.id);
+  }
+  toast(fromManual
+    ? '已退回手动步骤' + (children.length ? '，子步骤已移到流程末尾' : '')
+    : nextAction
+      ? '已取消循环，操作类型改为' + ACTION_DEFS[action].label + (children.length ? '，子步骤已移到流程末尾' : '')
+      : '已取消循环' + (children.length ? '，子步骤已移到流程末尾' : ''));
 }
 
 function applyScope(id, targetId) {
@@ -726,31 +774,60 @@ function applyScope(id, targetId) {
     toast('P0 暂不支持循环嵌套循环');
     return;
   }
+  // 子步骤选择「页面文档」：只切换查找范围，仍留在循环内
+  if (!target && step.parentId) {
+    if (step.locator.scope && step.locator.scope.type === 'step') switchToDocumentScope(step);
+    if (currentId) renderDetail();
+    renderList();
+    return;
+  }
+  if (!target) return;
+  // 已在目标循环里：按循环类型切换查找范围
+  if (step.parentId === target.id) {
+    if (target.manualLoop) {
+      if (step.locator.scope && step.locator.scope.type === 'step') switchToDocumentScope(step);
+    } else {
+      switchToRowScope(step);
+    }
+    if (currentId) renderDetail();
+    return;
+  }
+
   const ids = subtreeIds(step);
   const block = draft.steps.filter((item) => ids.has(item.id));
   draft.steps = draft.steps.filter((item) => !ids.has(item.id));
-  step.parentId = target ? target.id : null;
-  step.locator.scope = target ? { type: 'step', stepId: target.id } : { type: 'document' };
-  if (target) {
-    const targetIds = subtreeIds(target);
-    let last = -1;
-    draft.steps.forEach((item, index) => {
-      if (targetIds.has(item.id)) last = index;
-    });
-    draft.steps.splice(last + 1, 0, ...block);
+  // 行内路径不能当作全局路径，切换前先留好文档级绝对路径
+  if (step.locator.scope && step.locator.scope.type === 'step') {
+    step.locator.rowXpath = step.locator.xpath || step.locator.rowXpath || '';
   } else {
-    draft.steps = draft.steps.concat(block);
+    step.locator.docXpath = step.locator.xpath || step.locator.docXpath || '';
   }
+  const modeTouched = !!(step.locator.scope && step.locator.scope.modeTouched);
+  step.parentId = target.id;
+  if (target.manualLoop) {
+    // 手动循环没有列表 XPath，默认按页面文档全局查找
+    step.locator.scope = { type: 'document', modeTouched };
+    step.locator.xpath = step.locator.docXpath || step.locator.xpath;
+  } else {
+    step.locator.scope = { type: 'step', stepId: target.id };
+    if (modeTouched) step.locator.scope.modeTouched = true;
+  }
+  const targetIds = subtreeIds(target);
+  let last = -1;
+  draft.steps.forEach((item, index) => {
+    if (targetIds.has(item.id)) last = index;
+  });
+  draft.steps.splice(last + 1, 0, ...block);
   saveDraft();
   if (currentId) renderDetail();
   renderList();
-  if (target) {
+  if (target.manualLoop) {
+    restoreDocumentXPath(step);
+    toast('已改到手动循环，按页面文档全局查找');
+  } else {
     recalcScopedXPath(step).then((res) => {
       toast(scopedResultMessage(res, '已改为在当前循环行内查找'));
     });
-  } else {
-    restoreDocumentXPath(step);
-    toast('已改为在页面文档内查找');
   }
 }
 
@@ -789,6 +866,8 @@ async function recalcScopedXPath(step, opts) {
     return { ok: false, error: (res && res.error) || '无法生成相对 XPath' };
   }
   step.locator.xpath = res.xpath;
+  step.locator.rowXpath = res.xpath;
+  if (opts && opts.clearDoc) step.locator.docXpath = '';
   step.locator.matchCount = Number(res.count) || 0;
   step.locator.mode = listMode ? 'list' : 'single';
   if (res.strategy && PATH_MODES.includes(res.strategy)) step.locator.strategy = res.strategy;
@@ -816,6 +895,7 @@ function restoreDocumentXPath(step) {
   let changed = false;
   if (item.xpath && step.locator.xpath !== item.xpath) {
     step.locator.xpath = item.xpath;
+    step.locator.docXpath = item.xpath;
     changed = true;
   }
   const count = Number(item.matchCount) || 0;
@@ -839,6 +919,80 @@ function restoreDocumentXPath(step) {
   updateStepCard(step.id);
   if (currentId === step.id) renderLocator();
   return true;
+}
+
+// 循环内步骤的查找范围开关：行内（拼接所属循环）⇄ 全局（页面文档）
+// 只切 scope，不改 parentId：执行时仍然属于这个循环
+async function toggleLookupScope(id) {
+  const step = findStep(id);
+  if (!step || !step.parentId) return;
+  const parent = findStep(step.parentId);
+  if (parent && parent.manualLoop) {
+    toast('手动循环没有列表定位，只能按全局查找');
+    return;
+  }
+  const scope = step.locator.scope;
+  if (scope && scope.type === 'step') return switchToDocumentScope(step);
+  return switchToRowScope(step);
+}
+
+// 改为在页面文档内查找，但仍留在循环里
+function switchToDocumentScope(step) {
+  if (!step) return { ok: false };
+  const scope = step.locator.scope;
+  const wasScoped = !!(scope && scope.type === 'step');
+  if (wasScoped) step.locator.rowXpath = step.locator.xpath || step.locator.rowXpath || '';
+  const item = runtimeItemForStep(step);
+  const absolute = (step.locator.docXpath || '').trim() || (item ? String(item.xpath || '').trim() : '');
+  if (!absolute) {
+    toast('页面未连接或元素已失效，无法改为全局查找，请先重新拾取该元素');
+    return { ok: false };
+  }
+  step.locator.docXpath = absolute;
+  step.locator.xpath = absolute;
+  // 保留 modeTouched，切回行内时沿用用户的选择
+  step.locator.scope = { type: 'document', modeTouched: !!(scope && scope.modeTouched) };
+  restoreDocumentXPath(step);
+  saveDraft();
+  updateStepCard(step.id);
+  if (currentId === step.id) renderLocator();
+  toast('已改为在页面文档内查找（仍属于原循环）');
+  return { ok: true };
+}
+
+// 改为在所属循环的当前行内查找
+async function switchToRowScope(step) {
+  if (!step) return { ok: false };
+  const parent = step.parentId ? findStep(step.parentId) : null;
+  if (!parent) {
+    toast('找不到所属循环，无法改为行内查找');
+    return { ok: false };
+  }
+  if (parent.manualLoop) {
+    toast('手动循环没有列表定位，只能按全局查找');
+    return { ok: false };
+  }
+  const scope = step.locator.scope;
+  if (!scope || scope.type !== 'step') {
+    step.locator.docXpath = step.locator.xpath || step.locator.docXpath || '';
+  }
+  const modeTouched = !!(scope && scope.modeTouched);
+  step.locator.scope = { type: 'step', stepId: parent.id };
+  if (modeTouched) step.locator.scope.modeTouched = true;
+  const res = await recalcScopedXPath(step);
+  if (!res || !res.ok) {
+    // 生成失败就回退，保证步骤仍然可用
+    step.locator.scope = { type: 'document', modeTouched };
+    step.locator.xpath = step.locator.docXpath || step.locator.xpath;
+    restoreDocumentXPath(step);
+    saveDraft();
+    updateStepCard(step.id);
+    if (currentId === step.id) renderLocator();
+    toast('无法生成行内 XPath，保持全局查找' + (res && res.error ? '（' + res.error + '）' : ''));
+    return res;
+  }
+  toast('已改为在所属循环行内查找：' + res.xpath);
+  return res;
 }
 
 // 循环内步骤复制时拼接循环 XPath，得到可直接使用的完整路径
@@ -948,26 +1102,20 @@ function updateStepCard(id, skipDetail) {
   const card = stepCardEl(id);
   if (!step || !card) return false;
 
-  // 结构变化（手动步骤 / 循环）才整卡替换，其余只更新变化的局部
-  if (card.dataset.kind !== step.kind) {
-    const holder = document.createElement('div');
-    holder.innerHTML = renderStepCard(step, numberMap()).trim();
-    const next = holder.firstElementChild;
-    if (!next) return false;
-    card.replaceWith(next);
-    fitXPathBox(next.querySelector('textarea[data-field="xpath"]'));
-    if (!skipDetail && currentId === id) renderDetail();
-    return true;
-  }
+  // 结构变化（手动步骤 / 循环）只替换卡片身体，头部和列表位置保持不变
+  const kindChanged = card.dataset.kind !== step.kind;
+  if (kindChanged) card.dataset.kind = step.kind;
 
   const isLoop = step.kind === 'loop';
   const isManual = step.kind === 'manual';
+  const manualLoop = isLoop && !!step.manualLoop;
+  const manualLike = isManual || manualLoop;
   const child = !!step.parentId;
   const isStale = !!(step.element && step.element.stale);
   const unavailableReason = stepUnavailableReason(step);
 
   const nextClass = 'step' + (child ? ' child' : '') + (isLoop ? ' loop' : '') +
-    (isManual ? ' manual' : '') + (isStale ? ' stale' : '') +
+    (manualLike ? ' manual' : '') + (isStale ? ' stale' : '') +
     (stepIsOffscreen(step) ? ' offscreen' : '') +
     (unavailableReason ? ' unavailable' : '');
   if (card.className !== nextClass) card.className = nextClass;
@@ -995,12 +1143,23 @@ function updateStepCard(id, skipDetail) {
     });
   }
 
+  if (kindChanged) {
+    const body = card.querySelector('.step-body');
+    if (body) {
+      body.innerHTML = stepBodyHTML(step);
+      const xp = body.querySelector('textarea[data-field="xpath"]');
+      if (xp) fitXPathBox(xp);
+    }
+    // 旧的「更多」面板可能挂在卡片外层，身体已重新生成时清掉避免重复
+    card.querySelectorAll(':scope > .more-panel').forEach((panel) => panel.remove());
+  }
+
   const nameInput = card.querySelector('.step-name-input');
   if (nameInput && document.activeElement !== nameInput && nameInput.value !== step.label) {
     nameInput.value = step.label;
   }
 
-  if (isManual) {
+  if (manualLike) {
     const desc = card.querySelector('textarea[data-field="description"]');
     if (desc && document.activeElement !== desc && desc.value !== (step.description || '')) {
       desc.value = step.description || '';
@@ -1173,7 +1332,6 @@ function cardModeOf(step) {
 }
 
 function matchStateOf(step) {
-  const child = !!step.parentId;
   const match = step.locator.matchCount || 0;
   const mode = cardModeOf(step);
   const scope = step.locator.scope;
@@ -1194,7 +1352,6 @@ function matchStateOf(step) {
       ? { cls: match > 1 ? 'ok' : 'warn', text: '列表 · ' + match + ' 个' }
       : { cls: 'bad', text: '列表 · 未匹配' };
   }
-  if (child && match === 1) return { cls: 'ok', text: '行内唯一' };
   if (match === 1) return { cls: 'ok', text: '唯一匹配' };
   if (match > 1) return { cls: 'warn', text: '匹配 ' + match + ' 个（非唯一）' };
   return { cls: 'bad', text: '未匹配' };
@@ -1296,7 +1453,7 @@ function stepUnavailableReason(step) {
 
 function stepChipsHTML(step) {
   const isLoop = step.kind === 'loop';
-  const isManual = step.kind === 'manual';
+  const isManual = step.kind === 'manual' || (isLoop && !!step.manualLoop);
   const child = !!step.parentId;
   const recLabel = ACTION_DEFS[step.intent.recommended] ? ACTION_DEFS[step.intent.recommended].label : step.action;
   const recDiff = !isLoop && step.intent.recommended !== step.action;
@@ -1307,7 +1464,19 @@ function stepChipsHTML(step) {
   const chipPending = !step.intent.confirmed && !recDiff ? '<span class="chip pending">待确认</span>' : '';
   const chipLoop = isLoop ? '<span class="chip loop">循环</span>' : '';
   const chipManual = isManual ? '<span class="chip manual">手动</span>' : '';
-  const chipChild = child ? '<span class="chip scope" title="在当前循环行内查找">行内</span>' : '';
+  const scope = step.locator.scope;
+  const scoped = !!(scope && scope.type === 'step');
+  const parentStep = child ? findStep(step.parentId) : null;
+  const parentManual = !!(parentStep && parentStep.manualLoop);
+  const chipChild = child && !isManual
+    ? parentManual
+      ? '<span class="chip scope global" title="手动循环没有列表定位，按页面文档全局查找">全局</span>'
+      : '<button class="chip scope' + (scoped ? '' : ' global') + '" type="button" data-act="scope-toggle" title="' +
+        esc(scoped
+          ? '当前在所属循环的当前行内查找，点击改为全局查找'
+          : '当前在页面文档内独立查找，点击改为循环行内查找') + '">' +
+        (scoped ? '行内' : '全局') + '</button>'
+    : '';
   const frameId = frameIdOf(step);
   const frameMeta = frameId ? runtimeFrameLabels.get(frameId) : null;
   const chipFrame = frameId
@@ -1433,11 +1602,26 @@ function elementFactHTML(step) {
   return factHTML + relHTML;
 }
 
-function renderStepCard(step, noMap) {
-  const no = noMap.get(step.id) || '?';
+// 卡片身体部分：手动/元素结构切换时只替换这一块，保留卡片头部
+function stepBodyHTML(step) {
   const child = !!step.parentId;
   const isLoop = step.kind === 'loop';
-  const isManual = step.kind === 'manual';
+  const manualLoop = isLoop && !!step.manualLoop;
+  const manualLike = step.kind === 'manual' || manualLoop;
+  if (manualLike) {
+    return '<div class="manual-row">' +
+        '<span class="row-label">说明</span>' +
+        '<textarea class="xpath-input manual-input" data-field="description" rows="3" spellcheck="false" placeholder="描述这一步要做什么，例如：打开新标签页，等待 3 秒后切换过去">' + esc(step.description || '') + '</textarea>' +
+      '</div>' +
+      '<div class="quick-row">' +
+        '<span class="row-label switch-label">操作</span>' +
+        (manualLoop
+          ? '<button class="quick-btn" type="button" data-act="manual-loop-back" title="取消循环，恢复为手动步骤">退回手动</button>'
+          : '<button class="quick-btn" type="button" data-act="make-loop"' +
+            (child ? ' disabled title="循环内不支持嵌套循环"' : ' title="把这一步转换为列表循环"') +
+            '>设为循环</button>') +
+      '</div>';
+  }
   const mode = cardModeOf(step);
   const scopedStep = !!(step.locator.scope && step.locator.scope.type === 'step');
   const anchorTitle = scopedStep
@@ -1446,6 +1630,59 @@ function renderStepCard(step, noMap) {
       ? '再次点击取消锚点'
       : '在页面上选择参照元素';
   const matchState = matchStateOf(step);
+  const modeAvail = stepModeAvailability(step);
+  const modes = STRATEGIES.map(([key, label]) => {
+    const info = modeAvail[key] || {};
+    return '<button class="seg-chip' + (step.locator.strategy === key ? ' active' : '') +
+      (info.disabled ? ' off' : '') + '" type="button" data-mode="' + key + '"' +
+      (info.disabled ? ' disabled' : '') +
+      (info.title ? ' title="' + esc(info.title) + '"' : '') + '>' + label + '</button>';
+  }).join('');
+  const moreOpen = openMoreIds.has(step.id);
+  return '<div class="loc-row">' +
+      '<span class="row-label">XPath</span>' +
+      '<textarea class="xpath-input" data-field="xpath" rows="2" spellcheck="false" placeholder="输入或用拾取器生成 XPath">' + esc(step.locator.xpath || '') + '</textarea>' +
+    '</div>' +
+    '<div class="mode-row">' +
+      '<span class="row-label">匹配</span>' +
+      '<div class="mode-chips">' + modes + '</div>' +
+      '<span class="mode-right">' +
+        '<span class="match-state ' + matchState.cls + '">' + matchState.text + '</span>' +
+        '<button class="more-toggle" type="button" data-act="more">' + (moreOpen ? '收起' : '更多') + '</button>' +
+      '</span>' +
+    '</div>' +
+    '<div class="quick-row">' +
+      '<span class="row-label switch-label">操作</span>' +
+      '<button class="quick-btn" type="button" data-act="anchor" title="' + esc(anchorTitle) + '"' + (quickNavEnabled(step, 'anchor') ? '' : ' disabled') + '>锚点</button>' +
+      '<button class="quick-btn" type="button" data-act="parent" title="选中父元素"' + (quickNavEnabled(step, 'parent') ? '' : ' disabled') + '>父级</button>' +
+      '<button class="quick-btn" type="button" data-act="child" title="选中第一个子元素"' + (quickNavEnabled(step, 'child') ? '' : ' disabled') + '>子级</button>' +
+      '<button class="quick-btn" type="button" data-act="prev" title="选中上一个兄弟元素"' + (quickNavEnabled(step, 'prev') ? '' : ' disabled') + '>上兄弟</button>' +
+      '<button class="quick-btn" type="button" data-act="next" title="选中下一个兄弟元素"' + (quickNavEnabled(step, 'next') ? '' : ' disabled') + '>下兄弟</button>' +
+      '<button class="quick-btn" type="button" data-act="root" title="回到最初拾取的元素"' + (quickNavEnabled(step, 'root') ? '' : ' hidden') + '>原始</button>' +
+      '<span class="quick-tail">' +
+        '<span class="step-facts">' + elementFactHTML(step) + '</span>' +
+        '<span class="quick-right">' +
+          (isLoop
+            ? '<span class="quick-btn mode list static" title="循环步骤按列表定位">列表</span>'
+            : '<button class="quick-btn mode ' + mode + '" type="button" data-act="toggle-mode" title="点击切换唯一 / 列表定位">' +
+              (mode === 'list' ? '列表' : '唯一') + '</button>') +
+          '<button class="quick-btn ai" type="button" data-act="ai" title="用 AI 生成或优化 XPath">AI</button>' +
+          '<button class="quick-btn" type="button" data-act="copy" title="复制 XPath">复制</button>' +
+        '</span>' +
+      '</span>' +
+    '</div>' +
+    '<div class="params-inline" data-sig="' + esc(paramsSignature(step)) + '">' + inlineParamsHTML(step) + '</div>' +
+    (moreOpen ? inlineMoreHTML(step) : '');
+}
+
+function renderStepCard(step, noMap) {
+  const no = noMap.get(step.id) || '?';
+  const child = !!step.parentId;
+  const isLoop = step.kind === 'loop';
+  const isManual = step.kind === 'manual';
+  // 手动步骤转成的循环：保留手动卡片的说明输入框
+  const manualLoop = isLoop && !!step.manualLoop;
+  const manualLike = isManual || manualLoop;
   const chipsHTML = stepChipsHTML(step);
   const isStale = !!(step.element && step.element.stale);
   const unavailable = !!stepUnavailableReason(step);
@@ -1453,7 +1690,7 @@ function renderStepCard(step, noMap) {
 
   const cfgLabel = (ACTION_DEFS[step.action] || ACTION_DEFS.click).label;
   const menuOpen = openActionMenuId === step.id;
-  const actionControl = isManual ? '' :
+  const actionControl = manualLike ? '' :
     '<div class="action-picker' + (menuOpen ? ' open' : '') + '">' +
       '<button class="action-select" type="button" data-act="action-menu" data-a="' + esc(step.action) + '" title="选择操作类型">' +
         '<span>' + esc(cfgLabel) + '</span>' +
@@ -1469,18 +1706,8 @@ function renderStepCard(step, noMap) {
       '</div>' +
     '</div>';
 
-  const modeAvail = stepModeAvailability(step);
-  const modes = STRATEGIES.map(([key, label]) => {
-    const info = modeAvail[key] || {};
-    return '<button class="seg-chip' + (step.locator.strategy === key ? ' active' : '') +
-      (info.disabled ? ' off' : '') + '" type="button" data-mode="' + key + '"' +
-      (info.disabled ? ' disabled' : '') +
-      (info.title ? ' title="' + esc(info.title) + '"' : '') + '>' + label + '</button>';
-  }).join('');
-  const moreOpen = openMoreIds.has(step.id);
-
   return (
-    '<li class="step' + (child ? ' child' : '') + (isLoop ? ' loop' : '') + (isManual ? ' manual' : '') + (isStale ? ' stale' : '') + (isOffscreen ? ' offscreen' : '') + (unavailable ? ' unavailable' : '') + '" data-id="' + esc(step.id) + '" data-kind="' + esc(step.kind) + '" style="--step-color:' + esc(step.color || '#4f7cff') + '">' +
+    '<li class="step' + (child ? ' child' : '') + (isLoop ? ' loop' : '') + (manualLike ? ' manual' : '') + (isStale ? ' stale' : '') + (isOffscreen ? ' offscreen' : '') + (unavailable ? ' unavailable' : '') + '" data-id="' + esc(step.id) + '" data-kind="' + esc(step.kind) + '" style="--step-color:' + esc(step.color || '#4f7cff') + '">' +
       '<div class="step-head">' +
         '<span class="drag-handle" draggable="true" data-drag-handle="1" title="拖拽排序；拖到循环卡片中部可放入循环"><svg class="ic"><use href="#i-drag"/></svg></span>' +
         '<span class="step-num">' + esc(no) + '</span>' +
@@ -1492,45 +1719,7 @@ function renderStepCard(step, noMap) {
           '</div>' +
         '</span>' +
       '</div>' +
-      (isManual
-        ? '<div class="manual-row">' +
-            '<span class="row-label">说明</span>' +
-            '<textarea class="xpath-input manual-input" data-field="description" rows="3" spellcheck="false" placeholder="描述这一步要做什么，例如：打开新标签页，等待 3 秒后切换过去">' + esc(step.description || '') + '</textarea>' +
-          '</div>'
-        : '<div class="loc-row">' +
-            '<span class="row-label">XPath</span>' +
-            '<textarea class="xpath-input" data-field="xpath" rows="2" spellcheck="false" placeholder="输入或用拾取器生成 XPath">' + esc(step.locator.xpath || '') + '</textarea>' +
-          '</div>' +
-          '<div class="mode-row">' +
-            '<span class="row-label">匹配</span>' +
-            '<div class="mode-chips">' + modes + '</div>' +
-            '<span class="mode-right">' +
-              '<span class="match-state ' + matchState.cls + '">' + matchState.text + '</span>' +
-              '<button class="more-toggle" type="button" data-act="more">' + (moreOpen ? '收起' : '更多') + '</button>' +
-            '</span>' +
-          '</div>' +
-          '<div class="quick-row">' +
-            '<span class="row-label switch-label">操作</span>' +
-            '<button class="quick-btn" type="button" data-act="anchor" title="' + esc(anchorTitle) + '"' + (quickNavEnabled(step, 'anchor') ? '' : ' disabled') + '>锚点</button>' +
-            '<button class="quick-btn" type="button" data-act="parent" title="选中父元素"' + (quickNavEnabled(step, 'parent') ? '' : ' disabled') + '>父级</button>' +
-            '<button class="quick-btn" type="button" data-act="child" title="选中第一个子元素"' + (quickNavEnabled(step, 'child') ? '' : ' disabled') + '>子级</button>' +
-            '<button class="quick-btn" type="button" data-act="prev" title="选中上一个兄弟元素"' + (quickNavEnabled(step, 'prev') ? '' : ' disabled') + '>上兄弟</button>' +
-            '<button class="quick-btn" type="button" data-act="next" title="选中下一个兄弟元素"' + (quickNavEnabled(step, 'next') ? '' : ' disabled') + '>下兄弟</button>' +
-            '<button class="quick-btn" type="button" data-act="root" title="回到最初拾取的元素"' + (quickNavEnabled(step, 'root') ? '' : ' hidden') + '>原始</button>' +
-            '<span class="quick-tail">' +
-              '<span class="step-facts">' + elementFactHTML(step) + '</span>' +
-              '<span class="quick-right">' +
-                (isLoop
-                  ? '<span class="quick-btn mode list static" title="循环步骤按列表定位">列表</span>'
-                  : '<button class="quick-btn mode ' + mode + '" type="button" data-act="toggle-mode" title="点击切换唯一 / 列表定位">' +
-                    (mode === 'list' ? '列表' : '唯一') + '</button>') +
-                '<button class="quick-btn ai" type="button" data-act="ai" title="用 AI 生成或优化 XPath">AI</button>' +
-                '<button class="quick-btn" type="button" data-act="copy" title="复制 XPath">复制</button>' +
-              '</span>' +
-            '</span>' +
-          '</div>' +
-          '<div class="params-inline" data-sig="' + esc(paramsSignature(step)) + '">' + inlineParamsHTML(step) + '</div>' +
-          (moreOpen ? inlineMoreHTML(step) : '')) +
+      '<div class="step-body">' + stepBodyHTML(step) + '</div>' +
     '</li>'
   );
 }
@@ -1628,7 +1817,7 @@ function inlineMoreHTML(step) {
 
   const noMap = numberMap();
   const loops = draft.steps.filter(
-    (item) => item.kind === 'loop' && item.id !== step.id && !subtreeIds(step).has(item.id)
+    (item) => item.kind === 'loop' && !item.manualLoop && item.id !== step.id && !subtreeIds(step).has(item.id)
   );
   let scopeHTML = '';
   if (step.kind !== 'loop' && loops.length) {
@@ -1636,7 +1825,8 @@ function inlineMoreHTML(step) {
     scopeHTML = ipField(
       '查找上下文',
       '<select class="ip-select" data-field="scope">' +
-        '<option value=""' + (current ? '' : ' selected') + '>页面文档</option>' +
+        '<option value=""' + (current ? '' : ' selected') + '>' +
+          (step.parentId ? '页面文档（循环内独立查找）' : '页面文档') + '</option>' +
         loops.map(
           (item) =>
             '<option value="' + esc(item.id) + '"' + (current === item.id ? ' selected' : '') + '>' +
@@ -1731,6 +1921,10 @@ function onCardClick(event) {
       return step && copyText(stepCopyXPath(step), '已复制 XPath');
     }
     if (act === 'more') return toggleMore(id);
+    if (act === 'scope-toggle') {
+      toggleLookupScope(id);
+      return;
+    }
     if (act === 'intent') return applyIntent(id);
     if (act === 'toggle-mode') return toggleStepMode(id);
     if (act === 'ai') return aiForStep(id);
@@ -1744,6 +1938,11 @@ function onCardClick(event) {
       if (step) clearAnchorFor(step);
       return;
     }
+    if (act === 'make-loop') {
+      if (!actionBtn.disabled) makeLoop(id);
+      return;
+    }
+    if (act === 'manual-loop-back') return unloop(id);
     return quickSwitch(id, act);
   }
   const modeBtn = event.target.closest('button[data-mode]');
@@ -1761,7 +1960,7 @@ async function setStepStrategy(step, key) {
   if (!step) return;
   const scope = step.locator.scope;
   if (scope && scope.type === 'step') {
-    const scoped = await recalcScopedXPath(step, { pathMode: key });
+    const scoped = await recalcScopedXPath(step, { pathMode: key, clearDoc: true });
     if (!scoped.ok) {
       toast('「' + strategyLabel(key) + '」在这个元素上没有可用候选：' + scoped.error);
       return;
@@ -1804,6 +2003,14 @@ function onCardInput(event) {
     step.description = field.value;
   } else if (field.dataset.field === 'xpath') {
     step.locator.xpath = field.value;
+    // 同步当前模式的路径缓存，另一种模式下次切换时重新生成
+    if (step.locator.scope && step.locator.scope.type === 'step') {
+      step.locator.rowXpath = field.value;
+      step.locator.docXpath = '';
+    } else {
+      step.locator.docXpath = field.value;
+      step.locator.rowXpath = '';
+    }
     fitXPathBox(field);
   } else if (field.dataset.param) {
     updateStepParam(step, field.dataset.param, field.value);
@@ -1914,7 +2121,7 @@ async function toggleStepMode(id) {
   const scope = step.locator.scope;
   if (scope && scope.type === 'step') {
     step.locator.scope = Object.assign({}, scope, { modeTouched: true });
-    const res = await recalcScopedXPath(step, { listMode: nextList });
+    const res = await recalcScopedXPath(step, { listMode: nextList, clearDoc: true });
     if (!res.ok) {
       toast((res.error || '切换失败') + (nextList ? '' : ''));
       return;
@@ -2046,7 +2253,7 @@ async function quickSwitch(id, act) {
   const scope = step.locator.scope;
   if (scope && scope.type === 'step') {
     // 目标元素变了，行内相对 XPath 需要跟着重算
-    const scoped = await recalcScopedXPath(step);
+    const scoped = await recalcScopedXPath(step, { clearDoc: true });
     toast(scoped.ok
       ? '已切换到' + names[act] + '元素：' + scoped.xpath
       : '已切换到' + names[act] + '元素，但无法生成行内 XPath' +
@@ -2127,13 +2334,26 @@ function moveStepTo(sourceId, targetId, zone) {
     return;
   }
   const { roots, kids } = buildForest();
+  const prevParent = source.parentId;
   const sourceGroup = source.parentId ? kids.get(source.parentId) || [] : roots;
   const sourceIndex = sourceGroup.indexOf(source);
   if (sourceIndex >= 0) sourceGroup.splice(sourceIndex, 1);
 
   if (zone === 'inside') {
+    // 进入循环：留好文档级绝对路径，行内路径由 recalc 生成
+    if (!source.locator.scope || source.locator.scope.type !== 'step') {
+      source.locator.docXpath = source.locator.xpath || source.locator.docXpath || '';
+    }
+    const modeTouched = !!(source.locator.scope && source.locator.scope.modeTouched);
     source.parentId = target.id;
-    source.locator.scope = { type: 'step', stepId: target.id };
+    if (target.manualLoop) {
+      // 手动循环没有列表 XPath，子步骤默认按页面文档全局查找
+      source.locator.scope = { type: 'document', modeTouched };
+      source.locator.xpath = source.locator.docXpath || source.locator.xpath;
+    } else {
+      source.locator.scope = { type: 'step', stepId: target.id };
+      if (modeTouched) source.locator.scope.modeTouched = true;
+    }
     if (!kids.has(target.id)) kids.set(target.id, []);
     kids.get(target.id).push(source);
   } else {
@@ -2141,17 +2361,45 @@ function moveStepTo(sourceId, targetId, zone) {
     const targetIndex = group.indexOf(target);
     if (targetIndex < 0) group.push(source);
     else group.splice(zone === 'before' ? targetIndex : targetIndex + 1, 0, source);
-    source.parentId = target.parentId || null;
-    source.locator.scope = source.parentId ? { type: 'step', stepId: source.parentId } : { type: 'document' };
+    const wasScoped = !!(source.locator.scope && source.locator.scope.type === 'step');
+    const nextParent = target.parentId || null;
+    source.parentId = nextParent;
+    if (!nextParent) {
+      source.locator.scope = { type: 'document' };
+      // 移出循环时先拿回文档级路径，避免把行内相对路径当成全局路径
+      if (wasScoped && source.locator.docXpath) source.locator.xpath = source.locator.docXpath;
+    } else if (prevParent !== nextParent) {
+      // 从别处进入循环：留好文档级路径，再按循环类型决定查找范围
+      if (!wasScoped) source.locator.docXpath = source.locator.xpath || source.locator.docXpath || '';
+      const modeTouched = !!(source.locator.scope && source.locator.scope.modeTouched);
+      const nextParentStep = findStep(nextParent);
+      if (nextParentStep && nextParentStep.manualLoop) {
+        // 手动循环没有列表 XPath，默认全局查找
+        source.locator.scope = { type: 'document', modeTouched };
+        source.locator.xpath = source.locator.docXpath || source.locator.xpath;
+      } else {
+        source.locator.scope = { type: 'step', stepId: nextParent };
+        if (modeTouched) source.locator.scope.modeTouched = true;
+      }
+    }
+    // 同一循环内只是调整顺序：保留原查找范围（行内或全局）
   }
 
   draft.steps = flattenForest(roots, kids);
   saveDraft();
   renderList();
-  if (zone === 'inside') {
-    recalcScopedXPath(source).then((res) => {
-      toast(scopedResultMessage(res, '已放入循环：' + target.label));
-    });
+  const entersLoop = source.parentId && prevParent !== source.parentId;
+  const newParent = source.parentId ? findStep(source.parentId) : null;
+  const parentManual = !!(newParent && newParent.manualLoop);
+  if (zone === 'inside' || entersLoop) {
+    if (parentManual) {
+      restoreDocumentXPath(source);
+      toast('已放入循环，按页面文档全局查找');
+    } else {
+      recalcScopedXPath(source).then((res) => {
+        toast(scopedResultMessage(res, '已放入循环：' + target.label));
+      });
+    }
   } else {
     if (!source.parentId) restoreDocumentXPath(source);
     toast('已调整步骤顺序');
@@ -2166,8 +2414,10 @@ function moveStepToRootEnd(sourceId) {
   const index = sourceGroup.indexOf(source);
   if (index >= 0) sourceGroup.splice(index, 1);
   roots.push(source);
+  const wasScoped = !!(source.locator.scope && source.locator.scope.type === 'step');
   source.parentId = null;
   source.locator.scope = { type: 'document' };
+  if (wasScoped && source.locator.docXpath) source.locator.xpath = source.locator.docXpath;
   draft.steps = flattenForest(roots, kids);
   saveDraft();
   renderList();
@@ -2589,12 +2839,13 @@ function renderLocator() {
   if (!step) return;
   const loc = step.locator;
   const match = loc.matchCount || 0;
+  const locScoped = !!(loc.scope && loc.scope.type === 'step');
   let statusClass = 'ok';
   let statusText = '匹配 1 个';
   if (step.kind === 'loop') {
     statusClass = match > 1 ? 'ok' : 'bad';
     statusText = match + ' 个 · 列表';
-  } else if (step.parentId) {
+  } else if (locScoped) {
     statusClass = 'ok';
     statusText = '每行 1 个';
   } else if (match === 1) {
@@ -2610,9 +2861,11 @@ function renderLocator() {
   els.locStatus.className = 'pill ' + statusClass;
   els.locStatus.textContent = statusText;
   els.locXpath.value = loc.xpath || '';
-  els.locNote.textContent = step.parentId
+  els.locNote.textContent = locScoped
     ? '在所属循环的当前行内解析'
-    : '在页面文档内解析';
+    : step.parentId
+      ? '在页面文档内独立解析（仍属于所属循环）'
+      : '在页面文档内解析';
   const scopeText = scopeLabel(step);
   const frameId = loc.frame && loc.frame.frameId;
   els.locMeta.innerHTML =
@@ -2630,7 +2883,7 @@ function renderLocator() {
   }).join('');
 
   const loops = draft.steps.filter(
-    (item) => item.kind === 'loop' && item.id !== step.id && !subtreeIds(step).has(item.id)
+    (item) => item.kind === 'loop' && !item.manualLoop && item.id !== step.id && !subtreeIds(step).has(item.id)
   );
   const showScope = step.kind !== 'loop' && loops.length > 0;
   els.scopeField.hidden = !showScope;
@@ -2638,7 +2891,8 @@ function renderLocator() {
     const noMap = numberMap();
     const current = loc.scope && loc.scope.type === 'step' ? loc.scope.stepId : '';
     els.scopeSelect.innerHTML =
-      '<option value=""' + (current ? '' : ' selected') + '>页面文档（默认）</option>' +
+      '<option value=""' + (current ? '' : ' selected') + '>' +
+        (step.parentId ? '页面文档（循环内独立查找）' : '页面文档（默认）') + '</option>' +
       loops
         .map(
           (item) =>
@@ -2652,7 +2906,9 @@ function renderLocator() {
 
 function scopeLabel(step) {
   if (step.kind === 'loop') return '页面文档';
-  if (!step.locator.scope || step.locator.scope.type !== 'step') return '页面文档';
+  if (!step.locator.scope || step.locator.scope.type !== 'step') {
+    return step.parentId ? '页面文档（循环内独立）' : '页面文档';
+  }
   const target = findStep(step.locator.scope.stepId);
   if (!target) return '页面文档';
   const no = numberMap().get(target.id) || '';
@@ -2846,7 +3102,7 @@ async function setStrategy(key) {
   if (!step) return;
   const scope = step.locator.scope;
   if (scope && scope.type === 'step') {
-    const res = await recalcScopedXPath(step, { pathMode: key });
+    const res = await recalcScopedXPath(step, { pathMode: key, clearDoc: true });
     if (!res.ok) {
       toast('「' + strategyLabel(key) + '」在这个元素上没有可用候选：' + res.error);
       return;
@@ -3416,6 +3672,13 @@ function bindEvents() {
     const step = findStep(currentId);
     if (!step) return;
     step.locator.xpath = els.locXpath.value;
+    if (step.locator.scope && step.locator.scope.type === 'step') {
+      step.locator.rowXpath = els.locXpath.value;
+      step.locator.docXpath = '';
+    } else {
+      step.locator.docXpath = els.locXpath.value;
+      step.locator.rowXpath = '';
+    }
     saveDraft();
     updateStepCard(step.id, true);
   });
@@ -4343,6 +4606,9 @@ function syncStepFromRuntime(step, item, edit) {
 
   if (!editingXPath && !scoped && loc.xpath !== (item.xpath || '')) {
     loc.xpath = item.xpath || '';
+    // 文档级路径更新后，行内缓存作废，下次切行内重新生成
+    loc.docXpath = item.xpath || '';
+    loc.rowXpath = '';
     changed = true;
   }
   const matchCount = Number(item.matchCount) || 0;
@@ -4354,11 +4620,13 @@ function syncStepFromRuntime(step, item, edit) {
     const mode = step.kind === 'loop' ? 'list' : item.listMode ? 'list' : 'single';
     if (loc.mode !== mode) {
       loc.mode = mode;
+      loc.rowXpath = '';
       changed = true;
     }
     const strategy = PATH_MODES.includes(item.pathMode) ? item.pathMode : loc.strategy;
     if (loc.strategy !== strategy) {
       loc.strategy = strategy;
+      loc.rowXpath = '';
       changed = true;
     }
   }
@@ -4382,10 +4650,12 @@ function syncStepFromRuntime(step, item, edit) {
     const anchorLabel = item.anchorLabel || '';
     if (step.source.anchorMarked !== marked) {
       step.source.anchorMarked = marked;
+      if (!scoped) loc.rowXpath = '';
       changed = true;
     }
     if (step.source.anchorLabel !== anchorLabel) {
       step.source.anchorLabel = anchorLabel;
+      if (!scoped) loc.rowXpath = '';
       changed = true;
     }
   }
@@ -4516,12 +4786,19 @@ async function setRuntimeXPath(step, value) {
   });
   if (!res || !res.ok) {
     const item = findRuntimeItem(step);
-    if (item) step.locator.xpath = item.xpath || '';
+    if (item) {
+      step.locator.xpath = item.xpath || '';
+      step.locator.docXpath = item.xpath || '';
+    }
+    step.locator.rowXpath = '';
     saveDraft();
     updateStepCard(step.id);
     toast((res && res.error) || 'XPath 无效');
     return;
   }
+  // 手动改的是文档级路径：刷新缓存并作废行内缓存
+  step.locator.docXpath = String(value || '');
+  step.locator.rowXpath = '';
   applyResponse(step.source.frameId, res);
   toast(res.count > 0 ? '已更新，匹配 ' + res.count + ' 个元素' : '已更新，但未匹配到元素');
 }
@@ -5269,6 +5546,8 @@ async function applyAIReview() {
       return;
     }
     step.locator.xpath = scopedXPath;
+    step.locator.rowXpath = scopedXPath;
+    step.locator.docXpath = '';
     step.locator.matchCount = val.count;
     step.locator.mode = aiMode === 'list' ? 'list' : 'single';
     if (name) {
@@ -5310,6 +5589,8 @@ async function applyAIReview() {
     return;
   }
   applyResponse(step.source.frameId, res);
+  step.locator.docXpath = xpath;
+  step.locator.rowXpath = '';
   const modeOk = aiMode !== 'list' || step.locator.mode === 'list';
   step.aiTask = null;
   saveDraft();

@@ -2653,3 +2653,8 @@ button.chip.anchor:hover { background: rgba(191, 90, 242, .22); }
   word-break: break-all;
   line-height: 1.5;
 }
+
+/* 循环内步骤：行内 / 全局查找开关 */
+button.chip.scope { cursor: pointer; }
+button.chip.scope:hover { filter: brightness(1.25); }
+.chip.scope.global { color: #b9ccff; background: rgba(79, 124, 255, .14); border-color: rgba(79, 124, 255, .34); }
