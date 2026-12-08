@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "XPath Flow Builder",
-  "version": "1.28.9",
+  "version": "1.29.0",
   "description": "可视化构建跨 RPA 平台的通用自动化流程草稿：元素拾取、操作意图、流程步骤与草稿导出（内置 XPath Picker 运行时）。",
   "minimum_chrome_version": "119",
   "permissions": [
