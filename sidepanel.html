@@ -1,0 +1,288 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>XPath Flow Builder</title>
+  <link rel="stylesheet" href="sidepanel.css">
+</head>
+<body>
+  <svg class="sprite" aria-hidden="true">
+    <symbol id="i-click" viewBox="0 0 24 24"><path d="M5 3l14 7-6.2 1.9L10.6 19z"></path></symbol>
+    <symbol id="i-hover" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"></circle><path d="M12 4.5v2M12 17.5v2M4.5 12h2M17.5 12h2M6.7 6.7l1.4 1.4M15.9 15.9l1.4 1.4M17.3 6.7l-1.4 1.4M8.1 15.9l-1.4 1.4"></path></symbol>
+    <symbol id="i-input" viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="10" rx="2"></rect><path d="M7 10v4M11 10v4M15 10v4M19 10v4"></path></symbol>
+    <symbol id="i-wait" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"></circle><path d="M12 7.5V12l3 2"></path></symbol>
+    <symbol id="i-scroll" viewBox="0 0 24 24"><rect x="8" y="3" width="8" height="18" rx="4"></rect><path d="M12 7v3M10.5 8.5L12 10l1.5-1.5"></path></symbol>
+    <symbol id="i-select" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="2"></rect><path d="M9 11l3 3 3-3"></path></symbol>
+    <symbol id="i-extract" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6z"></path><path d="M14 3v4h4M9 12h6M9 15.5h6"></path></symbol>
+    <symbol id="i-upload" viewBox="0 0 24 24"><path d="M4 16v3h16v-3"></path><path d="M12 16V4M8 8l4-4 4 4"></path></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M4 16v3h16v-3"></path><path d="M12 4v12M8 12l4 4 4-4"></path></symbol>
+    <symbol id="i-loop" viewBox="0 0 24 24"><path d="M4 12a8 8 0 0 1 13.6-5.7L20 8.5"></path><path d="M20 4v4.5h-4.5"></path><path d="M20 12a8 8 0 0 1-13.6 5.7L4 15.5"></path><path d="M4 20v-4.5h4.5"></path></symbol>
+    <symbol id="i-up" viewBox="0 0 24 24"><path d="M6 14l6-6 6 6"></path></symbol>
+    <symbol id="i-down" viewBox="0 0 24 24"><path d="M6 10l6 6 6-6"></path></symbol>
+    <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"></path></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"></path><path d="M10 11v5M14 11v5"></path></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"></path></symbol>
+    <symbol id="i-drag" viewBox="0 0 24 24"><path d="M9 5.5v.01M15 5.5v.01M9 12v.01M15 12v.01M9 18.5v.01M15 18.5v.01" stroke-width="2.4" stroke-linecap="round"></path></symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24"><path d="M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z"></path><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"></path></symbol>
+  </svg>
+
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <div class="logo">XF</div>
+        <div class="brand-text">
+          <strong>XPath Flow Builder</strong>
+          <span id="pageHint">流程构建器 · 未连接页面</span>
+        </div>
+      </div>
+      <div class="top-actions">
+        <span id="saveState" class="save-state">已保存 14:00</span>
+        <button id="validateBtn" class="top-btn" type="button" title="验证 XPath">验证</button>
+        <button id="copyFlowBtn" class="top-btn" type="button" title="复制完整流程 JSON">复制流程</button>
+        <button id="settingsBtn" class="icon-btn" type="button" title="AI 设置" aria-label="AI 设置"><svg class="ic"><use href="#i-settings"></use></svg></button>
+      </div>
+    </header>
+
+    <main id="listView" class="main">
+      <div class="pick-row">
+        <button id="pickBtn" class="pick-btn" type="button" disabled="">
+          <span class="dot"></span>
+          <span id="pickText">开始拾取</span>
+        </button>
+        <button id="freezeBtn" class="freeze-btn" type="button" title="冻结页面，保持当前状态" disabled="">冻结</button>
+      </div>
+      <div id="pageNotice" class="page-notice">当前页面不支持拾取：请在普通网页中使用；若刚安装或更新扩展，请刷新页面后重试。</div>
+      <p id="pickHint" class="hint">当前页面无法注入脚本；若刚安装或更新扩展，请刷新页面后重试。</p>
+
+      <div class="flow-tools">
+        
+        <div class="flow-actions">
+          <button id="addManualBtn" class="mini-btn" type="button" title="添加一个不需要选择元素的手动步骤">手动步骤</button>
+          <button id="batchCopyBtn" class="mini-btn" type="button">批量复制</button>
+          <button id="batchAIBtn" class="mini-btn" type="button">批量 AI</button>
+          <span id="clearWrap" class="confirm-wrap">
+            <button id="clearBtn" class="mini-btn danger-ghost" type="button" aria-haspopup="dialog" aria-expanded="false">清空</button>
+            <div id="clearConfirm" class="confirm-pop" role="dialog" aria-label="确认清空" hidden="">
+              <p>清空全部流程步骤？</p>
+              <div class="confirm-actions">
+                <button id="clearCancel" class="mini-btn" type="button">取消</button>
+                <button id="clearOk" class="mini-btn danger" type="button">确认清空</button>
+              </div>
+            </div>
+          </span>
+        </div>
+      </div>
+      <div id="varBar" class="var-bar" hidden=""></div>
+
+      <ul id="stepList" class="steps" hidden=""></ul>
+
+      <div id="empty" class="empty">
+        <div class="empty-glyph">+</div>
+        <p>还没有流程步骤</p>
+        <p class="sub">在网页上拾取元素，开始创建流程。</p>
+      </div>
+    </main>
+
+    <section id="detailView" class="detail" hidden="">
+      <div class="detail-head">
+        <button id="detailBack" class="icon-btn" type="button" title="返回流程" aria-label="返回流程">
+          <svg class="ic"><use href="#i-back"></use></svg>
+        </button>
+        <div class="detail-title">
+          <span id="detailNo" class="detail-no">1</span>
+          <input id="detailName" class="title-input" type="text" spellcheck="false" aria-label="步骤名称">
+        </div>
+        <button id="detailDelete" class="icon-btn danger" type="button" title="删除步骤" aria-label="删除步骤">
+          <svg class="ic"><use href="#i-trash"></use></svg>
+        </button>
+      </div>
+
+      <div class="detail-scroll">
+        <section class="card intent-card">
+          <div class="card-head">
+            <h2>智能识别</h2>
+            <span id="intentConf" class="pill">置信度高</span>
+          </div>
+          <div class="intent-main">
+            <div>
+              <span class="intent-label">推荐操作</span>
+              <div class="intent-value"><span id="intentAction" class="chip act" data-a="input">输入</span></div>
+            </div>
+            <button id="intentConfirm" class="mini-btn" type="button">采纳</button>
+          </div>
+          <div id="intentReasons" class="reason-list"></div>
+          <div class="intent-alts">
+            <span class="intent-label">其他可能</span>
+            <div id="intentAlts" class="alt-list"></div>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="card-head">
+            <h2>操作</h2>
+            <span id="actionState" class="card-note"></span>
+          </div>
+          <div id="loopBar" class="loop-bar" hidden="">
+            <div>这是一个列表循环步骤，子步骤会逐行执行。</div>
+            <button id="unloopBtn" class="mini-btn" type="button">取消循环</button>
+          </div>
+          <div id="actionGrid" class="action-grid"></div>
+          <div id="params" class="params"></div>
+          <button id="makeLoopBtn" class="ghost-btn wide" type="button" hidden="">设为列表循环</button>
+        </section>
+
+        <section class="card">
+          <div class="card-head">
+            <h2>元素定位</h2>
+            <span id="locStatus" class="pill ok">匹配 1 个</span>
+          </div>
+          <label class="field">
+            <span>XPath</span>
+            <textarea id="locXpath" rows="3" spellcheck="false"></textarea>
+            <span id="locNote" class="field-note">在页面文档内解析</span>
+          </label>
+          <div id="locMeta" class="chip-line"></div>
+          <div class="field">
+            <span>匹配方式</span>
+            <div id="strategyChips" class="seg-chips"></div>
+          </div>
+          <div class="loc-actions">
+            <button id="detailValidateBtn" class="mini-btn" type="button">验证匹配</button>
+            <button id="repickBtn" class="mini-btn" type="button">重新拾取</button>
+            <button id="anchorBtn" class="mini-btn" type="button">设为锚点</button>
+          </div>
+          <label id="scopeField" class="field" hidden="">
+            <span>查找上下文</span>
+            <select id="scopeSelect"></select>
+            <span class="field-note">子步骤的 XPath 会在所属循环的当前行内解析。</span>
+          </label>
+          <div class="dom-block">
+            <span class="intent-label">DOM 层级</span>
+            <code id="domPath"></code>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="card-head"><h2>元素信息</h2></div>
+          <div id="elementInfo" class="facts"></div>
+        </section>
+      </div>
+
+      <div class="detail-foot">
+        <button id="detailDone" class="primary-btn" type="button">完成</button>
+      </div>
+    </section>
+
+    <section id="validateModal" class="view-page validate-view" hidden="">
+      <div class="view-head">
+        <button id="validateClose" class="icon-btn" type="button" title="返回流程" aria-label="返回流程"><svg class="ic"><use href="#i-back"></use></svg></button>
+        <div class="view-title"><h1>XPath 验证</h1></div>
+        <button id="validateRun" class="mini-btn" type="button">验证</button>
+      </div>
+      <p class="view-hint">输入 XPath 后自动在页面中高亮匹配元素；点击结果可定位到页面元素，按 Esc 返回流程。</p>
+      <div class="view-scroll">
+        <label class="field">
+          <span>XPath</span>
+          <textarea id="validateInput" class="modal-textarea" rows="3" spellcheck="false" placeholder="例如：//div[@class='news-list']//a"></textarea>
+          <span class="field-note">输入后自动验证；清空输入框会清除页面高亮。</span>
+        </label>
+        <div class="validate-bar">
+          <span id="validateResult" class="modal-result">等待验证</span>
+          <button id="validateClear" class="mini-btn" type="button">清空</button>
+        </div>
+        <ul id="validateList" class="match-list"></ul>
+        <div id="validateEmpty" class="validate-empty" hidden="">没有匹配的元素</div>
+      </div>
+    </section>
+
+    <section id="settingsModal" class="view-page settings-view" hidden="">
+      <div class="view-head">
+        <button id="settingsClose" class="icon-btn" type="button" title="返回流程" aria-label="返回流程"><svg class="ic"><use href="#i-back"></use></svg></button>
+        <div class="view-title"><h1>AI 设置</h1></div>
+      </div>
+      <p class="view-hint">使用 OpenAI 兼容的 Chat Completions 接口生成稳定 XPath，配置仅保存在本机。</p>
+      <div class="view-scroll">
+        <label class="field">
+          <span>API 地址</span>
+          <input id="aiBase" type="text" spellcheck="false" placeholder="https://api.openai.com/v1">
+          <span class="field-note">填写到版本路径为止，例如 https://api.openai.com/v1</span>
+        </label>
+        <label class="field">
+          <span>API Key</span>
+          <input id="aiKey" type="password" spellcheck="false" autocomplete="off" placeholder="sk-...">
+          <span class="field-note">仅保存在本机；本地兼容服务可留空</span>
+        </label>
+        <label class="field">
+          <span>模型</span>
+          <input id="aiModel" type="text" spellcheck="false" placeholder="gpt-4o-mini">
+        </label>
+        <label class="modal-check"><input id="aiFullHtml" type="checkbox"><span>发送完整祖先 HTML（更准确，消耗更多 token）</span></label>
+        <div id="aiTestResult" class="modal-result" hidden=""></div>
+        <div class="settings-actions">
+          <button id="aiTest" class="mini-btn" type="button">测试连接</button>
+          <button id="aiSave" class="primary-btn" type="button">保存设置</button>
+        </div>
+      </div>
+    </section>
+
+    <footer class="statusbar">
+      <span id="status">未连接页面</span>
+      <span id="count" class="count">0 步 · 0 变量</span>
+    </footer>
+  </div>
+
+  <div id="toast" class="toast" hidden=""></div>
+  <div id="aiModal" class="modal" hidden="">
+    <div class="modal-card ai-card">
+      <div class="modal-head">
+        <strong>AI 生成 XPath</strong>
+        <button id="aiClose" class="icon-btn" type="button" title="关闭（AI 生成会在后台继续）" aria-label="关闭"><svg class="ic"><use href="#i-close"></use></svg></button>
+      </div>
+      <p id="aiTarget" class="modal-hint">选择页面元素后使用 AI</p>
+      <div class="ai-current-box">
+        <div class="ai-current-head"><span>当前步骤的值</span><span id="aiDelta" class="ai-delta"></span></div>
+        <div class="ai-current"><span>变量</span><code id="aiCurName">—</code></div>
+        <div class="ai-current"><span>XPath</span><code id="aiCurrent">—</code></div>
+      </div>
+      <div class="ai-mode-row">
+        <span class="row-label">模式</span>
+        <div class="mode-chips">
+          <button class="seg-chip active" type="button" data-ai-mode="unique">唯一元素</button>
+          <button class="seg-chip" type="button" data-ai-mode="list">列表元素</button>
+        </div>
+      </div>
+      <label class="modal-field"><span>补充要求（可选）</span><textarea id="aiExtra" class="modal-textarea" rows="2" spellcheck="false" placeholder="例如：只用 data-* 属性，不要用文本"></textarea></label>
+      <div class="modal-actions ai-run-row">
+        <button id="aiCopyCurrent" class="mini-btn" type="button">复制当前 XPath</button>
+        <button id="aiRun" class="primary-btn" type="button">生成</button>
+      </div>
+      <div id="aiError" class="ai-error" hidden=""></div>
+      <div id="aiResult" hidden="">
+        <label class="modal-field"><span>变量名</span><input id="aiName" type="text" spellcheck="false" placeholder="例如：价格"></label>
+        <label class="modal-field"><span>XPath</span><textarea id="aiXpath" class="modal-textarea" rows="4" spellcheck="false" placeholder="AI 生成的 XPath"></textarea></label>
+        <div id="aiValid" class="modal-result">等待验证</div>
+        <div id="aiReason" class="ai-reason"></div>
+        <label class="modal-check"><input id="aiWriteBack" type="checkbox" checked><span>回写覆盖当前步骤的 XPath</span></label>
+      </div>
+      <div class="modal-actions">
+        <button id="aiCancel" class="mini-btn" type="button">取消</button>
+        <button id="aiApply" class="primary-btn" type="button" disabled="">应用</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="dragMap" class="drag-map" title="拖到条目上投放；悬停在条目上可定位主列表" hidden="">
+    <div class="drag-map-head">
+      <span>流程导航</span>
+      <span id="dragMapCount" class="drag-map-count">9 步</span>
+    </div>
+    <div id="dragMapList" class="drag-map-list"></div>
+  </div>
+
+  <script src="sidepanel.js"></script>
+
+
+
+
+</body></html>
